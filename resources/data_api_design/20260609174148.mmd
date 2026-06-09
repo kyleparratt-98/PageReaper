@@ -1,0 +1,171 @@
+
+classDiagram
+    direction LR
+    
+    class CliArgs {
+        +database_path: String
+        +wal_path: Option<String>
+        +output_path: String
+        +heuristic_aggression: u8
+        +verbose: bool
+        +from_args() CliArgs
+    }
+    
+    class PageParser {
+        +file_handle: File
+        +page_size: u16
+        +parse_page(page_number: u32) Result<Page, ParseError>
+        +detect_page_size() Result<u16, ParseError>
+        -read_page_header(bytes: &[u8]) Result<PageHeader, ParseError>
+        -parse_cell_pointers(header: &PageHeader, bytes: &[u8]) Vec<u16>
+        -parse_cell(pointer: u16, bytes: &[u8]) Result<Cell, ParseError>
+    }
+    
+    class Page {
+        <<enum>>
+        +TableLeaf
+        +TableInterior
+        +IndexLeaf
+        +IndexInterior
+        +Free
+        +PayloadOverflow
+    }
+    
+    class PageHeader {
+        +page_type: Page
+        +first_freeblock: u16
+        +cell_count: u16
+        +cell_content_offset: u16
+        +fragmented_free_bytes: u8
+        +rightmost_pointer: Option<u32>
+    }
+    
+    class Cell {
+        +payload_size: u64
+        +rowid: i64
+        +payload: Vec<u8>
+        +left_child: Option<u32>
+        +overflow_page: Option<u32>
+        +parse_column_values(schema: &TableSchema) Result<Vec<ColumnValue>, ParseError>
+    }
+    
+    class ColumnValue {
+        +value: Value
+        +raw_bytes: Vec<u8>
+        +confidence_score: f32
+    }
+    
+    class Value {
+        <<enum>>
+        +Null
+        +Integer(i64)
+        +Real(f64)
+        +Text(String)
+        +Blob(Vec<u8>)
+    }
+    
+    class WalParser {
+        +wal_file: File
+        +parse_frames() Result<Vec<WalFrame>, ParseError>
+        -read_wal_header() Result<WalHeader, ParseError>
+    }
+    
+    class WalFrame {
+        +page_number: u32
+        +original_page_number: u32
+        +salt_1: u32
+        +salt_2: u32
+        +checksum: u32
+        +data: Vec<u8>
+    }
+    
+    class SchemaRecovery {
+        +parser: PageParser
+        +recover_schema() Result<Vec<TableSchema>, ParseError>
+        -parse_sqlite_schema_page(page: &Page) Result<Vec<SchemaRow>, ParseError>
+        -extract_from_unallocated() Result<Vec<TableSchema>, ParseError>
+    }
+    
+    class TableSchema {
+        +name: String
+        +sql: String
+        +columns: Vec<ColumnDef>
+        +parse_sql() Result<Vec<ColumnDef>, ParseError>
+    }
+    
+    class ColumnDef {
+        +name: String
+        +type_affinity: TypeAffinity
+        +is_primary_key: bool
+    }
+    
+    class TypeAffinity {
+        <<enum>>
+        +Integer
+        +Text
+        +Blob
+        +Real
+        +Numeric
+    }
+    
+    class RecoveryEngine {
+        +page_parser: PageParser
+        +wal_parser: Option<WalParser>
+        +heuristics: HeuristicsEngine
+        +recover_rows(schema: &TableSchema) Result<Vec<RecoveredRow>, RecoveryError>
+        -scan_unallocated_pages() Vec<Page>
+        -reconstruct_from_cell(cell: &Cell, schema: &TableSchema) Result<RecoveredRow, RecoveryError>
+    }
+    
+    class HeuristicsEngine {
+        +aggression_level: u8
+        +reconstruct_corrupted_page(raw_bytes: &[u8]) Result<Page, HeuristicError>
+        +guess_column_type(raw_bytes: &[u8]) TypeAffinity
+        +calculate_cell_confidence(cell: &Cell, schema: &TableSchema) f32
+    }
+    
+    class ConfidenceScorer {
+        +calculate_for_column(raw_bytes: &[u8], expected_type: TypeAffinity) f32
+        +calculate_for_row(cells: &[ColumnValue]) f32
+        -check_checksum(data: &[u8]) bool
+        -pattern_match(data: &[u8]) f32
+    }
+    
+    class RecoveredRow {
+        +table_name: String
+        +rowid: i64
+        +columns: Vec<ColumnValue>
+        +overall_confidence: f32
+    }
+    
+    class CsvWriter {
+        +output_path: String
+        +write_rows(rows: Vec<RecoveredRow>) Result<(), IoError>
+        -format_row(row: &RecoveredRow) Vec<String>
+    }
+    
+    class Main {
+        +run() -> Result<(), Box<dyn Error>>
+        -setup_logging(verbose: bool)
+        -execute_recovery(args: &CliArgs) Result<(), Box<dyn Error>>
+    }
+    
+    PageParser --> PageHeader
+    PageParser --> Cell
+    Cell --> ColumnValue
+    ColumnValue --> Value
+    WalParser --> WalFrame
+    SchemaRecovery --> TableSchema
+    TableSchema --> ColumnDef
+    ColumnDef --> TypeAffinity
+    RecoveryEngine --> HeuristicsEngine
+    RecoveryEngine --> RecoveredRow
+    HeuristicsEngine --> ConfidenceScorer
+    RecoveredRow --> ColumnValue
+    CsvWriter --> RecoveredRow
+    Main --> CliArgs
+    Main --> PageParser
+    Main --> WalParser
+    Main --> SchemaRecovery
+    Main --> RecoveryEngine
+    Main --> CsvWriter

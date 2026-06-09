@@ -1,0 +1,31 @@
+[package]
+name = "sqlite-forensic-recovery"
+version = "0.1.0"
+edition = "2021"
+authors = ["Your Name <you@example.com>"]
+description = "A forensic SQLite database recovery tool"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/yourusername/sqlite-forensic-recovery"
+keywords = ["sqlite", "forensic", "recovery", "database"]
+categories = ["command-line-utilities", "database", "filesystem"]
+
+[dependencies]
+byteorder = "1.4"
+csv = "1.2"
+clap = { version = "4.4", features = ["derive"] }
+log = "0.4"
+env_logger = "0.10"
+
+[[bin]]
+name = "sqlite-forensic-recovery"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[profile.dev]
+opt-level = 0
+debug = true

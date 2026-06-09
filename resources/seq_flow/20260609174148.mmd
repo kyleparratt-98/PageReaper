@@ -1,0 +1,59 @@
+
+sequenceDiagram
+    participant M as Main
+    participant CLI as CliArgs
+    participant PP as PageParser
+    participant WP as WalParser
+    participant SR as SchemaRecovery
+    participant RE as RecoveryEngine
+    participant HE as HeuristicsEngine
+    participant CS as ConfidenceScorer
+    participant CW as CsvWriter
+    participant FS as FileSystem
+    
+    M->>CLI: from_args()
+    CLI-->>M: args: CliArgs
+    M->>M: setup_logging(args.verbose)
+    M->>PP: new(args.database_path)
+    PP->>PP: detect_page_size()
+    PP-->>M: parser: PageParser
+    
+    alt WAL file provided
+        M->>WP: new(args.wal_path.unwrap())
+        WP->>WP: parse_frames()
+        WP-->>M: wal_parser: WalParser
+    end
+    
+    M->>SR: new(parser)
+    SR->>SR: recover_schema()
+    SR->>PP: parse_page() for sqlite_schema
+    PP-->>SR: page: Page
+    SR->>SR: parse_sqlite_schema_page(page)
+    SR->>SR: extract_from_unallocated()
+    SR-->>M: schemas: Vec<TableSchema>
+    
+    M->>RE: new(parser, wal_parser, heuristics)
+    RE->>HE: new(args.heuristic_aggression)
+    HE-->>RE: heuristics: HeuristicsEngine
+    
+    loop for each table schema
+        M->>RE: recover_rows(schema)
+        RE->>RE: scan_unallocated_pages()
+        RE->>PP: parse_page() for each unallocated page
+        PP-->>RE: page: Page
+        RE->>RE: reconstruct_from_cell(cell, schema)
+        RE->>HE: reconstruct_corrupted_page() if needed
+        HE-->>RE: page: Page
+        RE->>HE: calculate_cell_confidence(cell, schema)
+        HE->>CS: calculate_for_column()
+        CS-->>HE: confidence: f32
+        HE-->>RE: confidence: f32
+        RE-->>M: rows: Vec<RecoveredRow>
+    end
+    
+    M->>CW: new(args.output_path)
+    M->>CW: write_rows(all_rows)
+    CW->>CW: format_row(row)
+    CW->>FS: write to file
+    CW-->>M: Ok(())
+    M-->>M: print summary to stderr
